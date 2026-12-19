@@ -161,7 +161,7 @@
 
         '<h4>Export</h4>' +
         '<button class="solid" id="st-export" style="width:100%">Download 1280 &times; 720 PNG</button>' +
-        '<p class="note">Art loads from Scryfall\'s oldest paper printing. Uploads stay local to your browser.</p>' +
+        '<p class="note">Art loads from Scryfall\'s oldest paper printing. For another printing, add its set code after the name, like Replenish (UL). Uploads stay local to your browser.</p>' +
       '</div>' +
     '</div>';
 
@@ -216,19 +216,36 @@
   function setStatus(t) { el("status").textContent = t; }
   function barHeight() { return S.barOn ? S.barH : 0; }
 
+  /* Oldest paper printing by default. A set code after the name picks a
+     printing: "Replenish (UL)", "Replenish [UL]", or "Replenish (UL) 15" for
+     one exact card. If that set doesn't have the card, the oldest is used and
+     the status line says so. A set code Scryfall doesn't know comes back with
+     warnings and the set ignored, so warnings count as a miss. */
+  function search(q) {
+    return fetch("https://api.scryfall.com/cards/search?q=" + encodeURIComponent(q) + "&order=released&dir=asc&unique=prints")
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) { return d && !d.warnings && d.data && d.data.length ? d.data[0] : null; });
+  }
+
   function loadArt(name, slot) {
     if (!name) { S[slot] = null; render(); return; }
     setStatus("Loading " + name + "\u2026");
-    var q = encodeURIComponent('!"' + name + '" game:paper');
-    fetch("https://api.scryfall.com/cards/search?q=" + q + "&order=released&dir=asc&unique=prints")
-      .then(function (r) { if (!r.ok) throw 0; return r.json(); })
-      .then(function (d) {
-        var c = d.data[0];
+    var m = name.match(/^(.*?)\s*[(\[]([A-Za-z0-9]{2,6})[)\]]\s*([0-9A-Za-z\u2605-]*)\s*$/);
+    var base = m ? m[1] : name, missed = "";
+    var exact = '!"' + base.replace(/"/g, "") + '" game:paper';
+    (m ? search(exact + " set:" + m[2].toLowerCase() + (m[3] ? " cn:" + m[3] : "")) : Promise.resolve(null))
+      .then(function (c) {
+        if (c) return c;
+        if (m) missed = "No " + base + " in " + m[2].toUpperCase() + (m[3] ? " #" + m[3] : "") + ", so this is the oldest printing. ";
+        return search(exact);
+      })
+      .then(function (c) {
+        if (!c) throw 0;
         var u = (c.image_uris && c.image_uris.art_crop) ||
                 (c.card_faces && c.card_faces[0].image_uris.art_crop);
         if (!u) throw 0;
         var i = new Image(); i.crossOrigin = "anonymous";
-        i.onload = function () { S[slot] = i; setStatus(c.name + ", " + c.set_name); render(); };
+        i.onload = function () { S[slot] = i; setStatus(missed + c.name + ", " + c.set_name); render(); };
         i.onerror = function () { setStatus("Image failed to load."); };
         i.src = u;
       })
